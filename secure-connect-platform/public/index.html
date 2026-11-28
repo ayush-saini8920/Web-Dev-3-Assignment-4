@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Secure Connect Platform</title>
+  <style>
+    body{font-family:Arial,sans-serif;max-width:900px;margin:30px auto;padding:0 16px;background:#f5f7fb;color:#172033}
+    h1{margin-bottom:4px} .muted{color:#64748b} section{background:white;padding:18px;margin:16px 0;border-radius:12px;box-shadow:0 2px 12px #17203312}
+    input,textarea,button{font:inherit;padding:10px;margin:5px 4px 5px 0;border:1px solid #cbd5e1;border-radius:7px}
+    input,textarea{max-width:100%} button{background:#1d4ed8;color:white;border:0;cursor:pointer}
+    button.secondary{background:#475569} pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0f172a;color:#dbeafe;padding:12px;border-radius:8px}
+    #messages{height:170px;overflow:auto;border:1px solid #cbd5e1;padding:10px;border-radius:8px}
+  </style>
+</head>
+<body>
+  <h1>Secure Connect</h1><p class="muted">Lab 4 demo — authentication, protected notes and real-time chat</p>
+  <section>
+    <h2>Sign up / Login</h2>
+    <input id="name" placeholder="Name (signup)">
+    <input id="email" type="email" placeholder="Email">
+    <input id="password" type="password" placeholder="Password (8+ characters)">
+    <br><button onclick="signup()">Sign up</button><button onclick="login()">Login</button>
+    <button class="secondary" onclick="me()">Check token</button>
+    <p id="session" class="muted">Not logged in</p>
+  </section>
+  <section>
+    <h2>Protected Notes</h2>
+    <input id="title" placeholder="Note title"><br>
+    <textarea id="content" placeholder="Note content" rows="3" cols="55"></textarea><br>
+    <button onclick="createNote()">Create note</button><button class="secondary" onclick="loadNotes()">Refresh notes</button>
+    <div id="notes"></div>
+  </section>
+  <section>
+    <h2>Real-time Chat (JWT protected)</h2>
+    <div id="messages"></div>
+    <input id="chatInput" placeholder="Type a message" style="width:70%">
+    <button onclick="sendMessage()">Send</button>
+    <p class="muted" id="socketStatus">Chat disconnected</p>
+  </section>
+  <section><h2>API response</h2><pre id="output">Responses will appear here.</pre></section>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+let token = localStorage.getItem("secureConnectToken") || "";
+let socket;
+const output = (data) => document.getElementById("output").textContent = JSON.stringify(data, null, 2);
+async function api(path, method="GET", body) {
+  const response = await fetch(path, {
+    method, headers: {"Content-Type":"application/json", ...(token ? {Authorization:"Bearer "+token} : {})},
+    ...(body ? {body:JSON.stringify(body)} : {})
+  });
+  const data = await response.json(); output(data);
+  if (!response.ok) throw new Error(data.message || "Request failed");
+  return data;
+}
+async function signup() {
+  try {
+    const data = await api("/api/auth/signup","POST",{name:name.value,email:email.value,password:password.value});
+    setToken(data.token); document.getElementById("session").textContent = "Logged in as " + data.user.email;
+  } catch(e) { alert(e.message); }
+}
+async function login() {
+  try {
+    const data = await api("/api/auth/login","POST",{email:email.value,password:password.value});
+    setToken(data.token); document.getElementById("session").textContent = "Logged in as " + data.user.email;
+  } catch(e) { alert(e.message); }
+}
+function setToken(value) { token=value; localStorage.setItem("secureConnectToken",token); connectChat(); }
+async function me() {
+  try { const data=await api("/api/auth/me"); document.getElementById("session").textContent="Logged in as "+data.user.email; }
+  catch(e) { alert(e.message); }
+}
+async function createNote() {
+  try { await api("/api/notes","POST",{title:document.getElementById("title").value,content:document.getElementById("content").value}); await loadNotes(); }
+  catch(e) { alert(e.message); }
+}
+async function loadNotes() {
+  try {
+    const data=await api("/api/notes");
+    document.getElementById("notes").innerHTML="";
+    data.notes.forEach(note=>{
+      const p=document.createElement("p"); p.textContent=note.title+": "+note.content+" ";
+      const del=document.createElement("button"); del.textContent="Delete"; del.onclick=async()=>{try{await api("/api/notes/"+note.id,"DELETE");loadNotes()}catch(e){alert(e.message)}};
+      p.appendChild(del); document.getElementById("notes").appendChild(p);
+    });
+  } catch(e) { alert(e.message); }
+}
+function connectChat() {
+  if (!token) return;
+  if (socket) socket.disconnect();
+  socket=io({auth:{token}});
+  socket.on("connect",()=>document.getElementById("socketStatus").textContent="Chat connected");
+  socket.on("connect_error",e=>document.getElementById("socketStatus").textContent="Chat error: "+e.message);
+  socket.on("disconnect",()=>document.getElementById("socketStatus").textContent="Chat disconnected");
+  socket.on("chat:system",data=>addMessage("System",data.message));
+  socket.on("chat:message",data=>addMessage(data.username,data.message));
+}
+function addMessage(user,message) {
+  const line=document.createElement("div"); line.textContent=user+": "+message;
+  document.getElementById("messages").appendChild(line);
+}
+function sendMessage() {
+  const field=document.getElementById("chatInput");
+  if(socket && socket.connected && field.value.trim()) { socket.emit("chat:message",{message:field.value}); field.value=""; }
+  else alert("Please log in and connect to chat first.");
+}
+if(token) connectChat();
+</script>
+</body>
+</html>
